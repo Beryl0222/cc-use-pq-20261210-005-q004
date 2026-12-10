@@ -48,7 +48,7 @@ export async function compute(input: DeskInputs, cutoff: number) {
   const registry = replay(policy, files.sources, cutoff);
   const screening = allocate(policy, programme, registry, cutoff);
   return {
-    schema: "screening-desk/1" as const,
+    schema: "screening-desk/2" as const,
     festival: policy.festival,
     cutoff,
     inputs: {
@@ -67,6 +67,7 @@ export async function compute(input: DeskInputs, cutoff: number) {
     filings: registry.decisions,
     screenings: screening.decisions,
     usage: screening.usage,
+    staffUsage: screening.staffUsage,
     summary: deskSummary(screening.decisions),
   };
 }
@@ -91,8 +92,8 @@ export async function issue(inputs: DeskInputs, cutoff: number, path: string) {
 function holdReport(value: unknown): Report {
   const report = obj(value, "sealed report");
   fields(report, ["schema", "festival", "cutoff", "inputs", "deliveries", "importFaults",
-    "filings", "screenings", "usage", "handovers", "summary"], "sealed report");
-  if (report.schema !== "screening-desk/1") throw new Error("unsupported report schema");
+    "filings", "screenings", "usage", "staffUsage", "handovers", "summary"], "sealed report");
+  if (report.schema !== "screening-desk/2") throw new Error("unsupported report schema");
   id(report.festival, "report festival");
   integer(report.cutoff, "report cutoff", 0, 1_000_000);
   const inputs = obj(report.inputs, "report inputs");
@@ -101,7 +102,8 @@ function holdReport(value: unknown): Report {
   checksum(inputs.programme, "programme digest");
   checksum(inputs.handovers, "handover inventory digest");
   if (!Array.isArray(inputs.files) || !inputs.files.length) throw new Error("missing source inventory");
-  for (const field of ["deliveries", "importFaults", "filings", "screenings", "usage", "handovers"] as const) {
+  for (const field of ["deliveries", "importFaults", "filings", "screenings", "usage", "staffUsage",
+    "handovers"] as const) {
     if (!Array.isArray(report[field])) throw new Error("invalid report collection " + field);
   }
   obj(report.summary, "desk summary");

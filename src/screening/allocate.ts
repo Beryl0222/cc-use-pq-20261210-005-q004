@@ -2,6 +2,7 @@ import { intersects, type Interval, type Policy } from "../rights/catalogue.js";
 import { order } from "../rights/check.js";
 import type { Registry } from "../rights/register.js";
 import { LicenceDesk, type HolderResult, type HoldEvidence } from "./licences.js";
+import { DutyDesk, type StaffResult } from "./duties.js";
 import { requestOrder, resolveSlot, type Booking, type Option, type Programme, type Request } from "./requests.js";
 
 interface Occupancy extends Interval {
@@ -18,6 +19,7 @@ export interface Attempt {
   holds?: HoldEvidence[];
   holders?: HolderResult[];
   conflicts?: Occupancy[];
+  staff?: StaffResult;
 }
 
 export interface Decision {
@@ -51,21 +53,26 @@ class Occupied {
   }
 }
 
-function inspect(policy: Policy, occupied: Occupied, desk: LicenceDesk, request: Request, option: Option): Attempt {
+function inspect(policy: Policy, occupied: Occupied, desk: LicenceDesk, dutyDesk: DutyDesk,
+  request: Request, option: Option): Attempt {
   const base = { choice: option.id, room: option.room, begin: option.start };
   const result = resolveSlot(policy, request, option);
   if (!result.ok) return { ...base, code: result.code };
   const slot = result.slot;
   const conflicts = occupied.conflicts(slot.room.id, slot);
   const { holds, holders } = desk.inspect(request, slot);
+  const staff = dutyDesk.inspect(policy, request, slot);
   const code = conflicts.length ? "room_busy" : holds.length ? "held" :
-    holders.some(row => row.reason !== "covered") ? "rights_missing" : "available";
-  return { ...base, end: slot.end, code, conflicts, holds, holders };
+    holders.some(row => row.reason !== "covered") ? "rights_missing" :
+    staff && staff.reason !== "covered" ? (staff.reason === "missing" ? "staff_missing" : "staff_busy")
+      : "available";
+  return { ...base, end: slot.end, code, conflicts, holds, holders, ...(staff ? { staff } : {}) };
 }
 
 export function allocate(policy: Policy, programme: Programme, registry: Registry, cutoff: number) {
   const occupied = new Occupied(programme.bookings);
   const desk = new LicenceDesk(registry);
+  const dutyDesk = new DutyDesk(registry.duties);
   const decisions: Decision[] = [];
   for (const request of programme.requests.slice().sort(requestOrder)) {
     const decision: Decision = { id: request.id, film: request.film, edition: request.edition,
@@ -76,16 +83,19 @@ export function allocate(policy: Policy, programme: Programme, registry: Registr
       continue;
     }
     for (const option of request.choices) {
-      const attempt = inspect(policy, occupied, desk, request, option);
+      const attempt = inspect(policy, occupied, desk, dutyDesk, request, option);
       decision.attempts.push(attempt);
       if (attempt.code !== "available") continue;
       if (!attempt.holders || attempt.end === undefined) throw new Error("incomplete approved option");
+      const slot = resolveSlot(policy, request, option);
+      if (!slot.ok) throw new Error("approved option lost its slot");
       desk.commit(attempt.holders);
+      if (attempt.staff) dutyDesk.commit(request, slot.slot, attempt.staff, policy);
       occupied.add(attempt.room, { id: request.id, kind: "allocated", begin: attempt.begin, end: attempt.end });
       decision.outcome = "allocated";
       decision.selected = option.id;
       break;
     }
   }
-  return { decisions, usage: desk.usage() };
+  return { decisions, usage: desk.usage(), staffUsage: dutyDesk.usage() };
 }

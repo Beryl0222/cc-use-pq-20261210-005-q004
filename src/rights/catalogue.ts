@@ -17,11 +17,19 @@ export interface Film {
   holders:string[];
   editions:Edition[];
 }
+export interface DutyTravel { from:string; to:string; minutes:number }
+export interface DutyPolicy {
+  posts:string[];
+  doorBuffer:number;
+  handover:number;
+  travel:Record<string, number>;
+}
 export interface Policy {
   festival:string;
   partners:string[];
   rooms:Room[];
   films:Film[];
+  duty:DutyPolicy;
 }
 export interface Interval { begin:number; end:number }
 
@@ -56,17 +64,48 @@ function room(value:unknown):Room {
     capacity:integer(source.capacity,"capacity",1,10000),tracks:keys(source.tracks,"room track",1,16)};
 }
 
+function dutyPolicy(value:unknown, districts:string[]):DutyPolicy {
+  const source=obj(value,"duty policy");
+  fields(source,["posts","doorBuffer","handover","travel"],"duty policy");
+  const posts=keys(source.posts,"duty post",1,32);
+  const doorBuffer=integer(source.doorBuffer,"door buffer",0,600);
+  const handover=integer(source.handover,"handover minutes",0,600);
+  const rows=list(source.travel,"duty travel",0,2500,(item)=>{
+    const row=obj(item,"duty travel row");
+    fields(row,["from","to","minutes"],"duty travel row");
+    const from=id(row.from,"travel district");
+    const to=id(row.to,"travel district");
+    if (!districts.includes(from)||!districts.includes(to)) throw new Error("travel district is unregistered");
+    return {from,to,minutes:integer(row.minutes,"travel minutes",0,600)};
+  });
+  const travel:Record<string,number>={};
+  for (const row of rows) {
+    const pair=(a:string,b:string)=>a+"/"+b;
+    const key=pair(row.from,row.to), reverse=pair(row.to,row.from);
+    if (key in travel) throw new Error("duplicate duty travel pair");
+    travel[key]=row.minutes;
+    travel[reverse]=row.minutes;
+  }
+  for (const from of districts) for (const to of districts) {
+    const key=from+"/"+to;
+    if (!(key in travel)) throw new Error("duty travel matrix is incomplete");
+  }
+  return {posts,doorBuffer,handover,travel};
+}
+
 export function readPolicy(value:unknown):Policy {
   const source=obj(value,"policy");
-  fields(source,["festival","partners","rooms","films"],"policy");
+  fields(source,["festival","partners","rooms","films","duty"],"policy");
   const partners=keys(source.partners,"partner",1,120);
   const known=new Set(partners);
   const rooms=list(source.rooms,"rooms",1,50,room);
   const films=list(source.films,"films",1,250,item=>film(item,known));
   distinct(rooms.map(row=>row.id),"room");
   distinct(films.map(row=>row.id),"film");
+  const districts=[...new Set(rooms.map(row=>row.district))].sort(order);
+  const duty=dutyPolicy(source.duty,districts);
   return {festival:id(source.festival,"festival"),partners,rooms:rooms.sort((a,b)=>order(a.id,b.id)),
-    films:films.sort((a,b)=>order(a.id,b.id))};
+    films:films.sort((a,b)=>order(a.id,b.id)),duty};
 }
 
 export function interval(begin:unknown,end:unknown):Interval {

@@ -19,6 +19,16 @@ export const policy = {
     { id: "Chalk", title: "Road chalk", holders: ["GuestArchive"],
       editions: [{ id: "Full", runtime: 25, tracks: ["main"] }] },
   ],
+  duty: {
+    posts: ["Sign"],
+    doorBuffer: 5,
+    handover: 10,
+    travel: [
+      { from: "River", to: "River", minutes: 0 },
+      { from: "East", to: "East", minutes: 0 },
+      { from: "River", to: "East", minutes: 15 },
+    ],
+  },
 };
 
 export function grant(key: string, version = 1, opts: {
@@ -38,12 +48,24 @@ export function hold(key: string, version = 1, opts: { begin?: number; end?: num
 export const cancel = (key: string, version: number, target = "grant") =>
   ["CANCEL", key, String(version), target, "Written cancellation"];
 
+export function duty(key: string, version = 1, opts: {
+  person?: string; post?: string; district?: string; begin?: number; end?: number; note?: string;
+} = {}) {
+  return ["DUTY", key, String(version), opts.person ?? "Ava", opts.post ?? "Sign",
+    opts.district ?? "River", String(opts.begin ?? 90), String(opts.end ?? 200),
+    opts.note ?? "Sign language roster"];
+}
+
+export const cancelDuty = (key: string, version: number) =>
+  ["CANCEL", key, String(version), "duty", "Written cancellation"];
+
 export const delivery = (partner: string, id: string, received: number, rows: string[][], ending = "\r\n") =>
   pack({ partner, id, received }, rows, ending);
 
 export function request(id: string, fields: Partial<{
   film: string; edition: string; track: string; use: string; seats: number; received: number;
-  priority: number; earliest: number; latest: number; choices: { id: string; room: string; start: number }[];
+  priority: number; earliest: number; latest: number; assist: string;
+  choices: { id: string; room: string; start: number }[];
 }> = {}) {
   return {
     id, film: "Reeds", edition: "Full", track: "main", use: "public", seats: 15, received: 74,

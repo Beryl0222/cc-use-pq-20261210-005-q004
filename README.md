@@ -19,15 +19,17 @@
 
 ## 输入
 
-- 目录 JSON 的顶层有 `festival`、`partners`、`rooms`、`films`。场地含 `id`、`district`、`capacity`、`tracks`。片目含 `id`、`title`、`holders`、`editions`。每个版本登记 `id`、整数分钟 `runtime` 和支持的 `tracks`。
-- 排期 JSON 包含 `requests` 和已确认的 `bookings`。请求含 `id`、`film`、`edition`、`track`、`use`、`seats`、`received`、`priority`、`earliest`、`latest` 和 `choices`。用途取 `lesson` 或 `public`，优先级 1 到 5，越大越先。候选位按提供顺序尝试，每项包含 `id`、`room`、`start`。确认场次登记 `id`、`room`、`begin`、`end`。时段使用左闭右开整数分钟。
+- 目录 JSON 的顶层有 `festival`、`partners`、`rooms`、`films` 和 `duty`。场地含 `id`、`district`、`capacity`、`tracks`。片目含 `id`、`title`、`holders`、`editions`。每个版本登记 `id`、整数分钟 `runtime` 和支持的 `tracks`。`duty` 登记听障辅助岗位 `posts`、每场开门前后的 `doorBuffer`、岗位交接分钟 `handover`，以及每两个展区之间的 `travel` 分钟矩阵（同区为 0，双向成对，矩阵必须覆盖全部展区组合）。
+- 排期 JSON 包含 `requests` 和已确认的 `bookings`。请求含 `id`、`film`、`edition`、`track`、`use`、`seats`、`received`、`priority`、`earliest`、`latest` 和 `choices`；需要听障辅助的请求另带 `assist`，值必须是 `duty.posts` 中已登记的岗位。用途取 `lesson` 或 `public`，优先级 1 到 5，越大越先。候选位按提供顺序尝试，每项包含 `id`、`room`、`start`。确认场次登记 `id`、`room`、`begin`、`end`。时段使用左闭右开整数分钟。
 - 清单 JSON 包含 `sources`。每项包含 `label`、相对 `file`，可选独立 `handover`。交接单格式版本 `screening-handover/1`，还要登记 `file` 标签、`deliveryCount`、`issuedAt` 和 `receipts`。每项收件声明包含 `partner`、`delivery`、`received`、`digest`、`records`。交接单指出实收与声明差异。授权可用性由原始封册和登记规则决定。
 - 交接 CSV 使用 UTF-8。字段内逗号、引号和换行使用双引号包住，引号加倍。记录以 LF 或 CRLF 结束。可以任意切分读取，包括切在一个 UTF-8 字符内部。
 - `OPEN,1,机构,交接号,收件分` 开册，`CLOSE,正文行数,摘要` 结册。册正文摘要是每行原始字节 SHA-256 的 32 字节摘要顺序拼接后再做 SHA-256。册字节指纹额外包括开册和结册。偏移从 0 开始，结束偏移不含在原文内，原文包含换行符。
-- 正文授权含行类型 `GRANT`、材料编号、修订序号、片目、版本、地区、音轨、用途、起止、座位上限、许可场次数和备注。停用行 `HOLD` 从片目开始登记片目、版本、地区、用途、起止和备注。撤回行 `CANCEL` 在修订序号后登记 `grant` 或 `hold` 及原因，使用同一出具方的材料编号。
+- 正文授权含行类型 `GRANT`、材料编号、修订序号、片目、版本、地区、音轨、用途、起止、座位上限、许可场次数和备注。停用行 `HOLD` 从片目开始登记片目、版本、地区、用途、起止和备注。值班行 `DUTY` 登记材料编号、修订序号、译者、岗位、展区、起止和备注，用于证明某人在某展区具备某岗位资格且该时段可到。撤回行 `CANCEL` 在修订序号后登记 `grant`、`hold` 或 `duty` 及原因，使用同一出具方的材料编号。
 
 ## 排映和回查
 
 未来收件在历史时点不可见。只有完整封册进入登记。同一机构的同一交接号若出现内容分歧，该收件号进入争议；字节相同的副本只登记一次。修订应连续，停用和授权按登记材料分别撤回，地域、用途和版本范围保持原登记约定。独立交接单有自己的出具时点。保留旧期所用的原始输入，可以重新验证当时的决定。
 
 按优先级、收件时间和编号安排场次。候选位需满足目录、时段、场地能力、无重叠占用、无有效停用及每个共同权利人都有有效授权。未选的候选位不占场地或配额。多个许可同时可用时，优先使用最早到期的合法许可。一期重新计算只使用本期分配结果。调整程序输入后签发新档，再比较差异。档案摘要用来核对内容，独立证据查回同时检查原件完整摘要和所引用的准确字节。
+
+带 `assist` 的请求还要通过值班核验：有效 `DUTY` 的岗位和展区必须与候选位一致，其登记时段要完整覆盖开门前后各 `doorBuffer` 分钟的值守区间。同一译者同一时间只能在一地；前后相接的两场按左闭右开区间比较，上一场值守结束到下一场值守开始之间，必须至少容纳 `handover` 分钟加上两展区 `travel` 矩阵给出的路上时间，否则记 `handover_gap`，区间相交记 `overlap`。候选结果中的 `staff` 给出岗位、展区、值守区间、全部候选译者、被选中的译者以及每个译者被占用的场次和原因；没有任何同岗同区值班记 `staff_missing`，有值班但窗口或行程不满足记 `staff_busy`。值班与授权走同一交接流：不完整封册、争议副本、修订断号和撤回规则完全一致，不合格的来件不会替换原已登记的合格值班。报告中的 `staffUsage` 汇总每个译者承担的场次数，`compare` 用 `staff` 差异和 `staffUsage` 变化解释换人，`evidence` 与 `intake` 可以回查证明新译者确实能到场的 `DUTY` 原始字节。

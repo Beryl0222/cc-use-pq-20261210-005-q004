@@ -30,13 +30,21 @@ export interface Hold extends Revision,Interval {
   note:string;
 }
 
+export interface Duty extends Revision,Interval {
+  kind:"duty";
+  person:string;
+  post:string;
+  district:string;
+  note:string;
+}
+
 export interface Cancel extends Revision {
   kind:"cancel";
-  target:"grant"|"hold";
+  target:"grant"|"hold"|"duty";
   reason:string;
 }
 
-export type Filing=Grant|Hold|Cancel;
+export type Filing=Grant|Hold|Duty|Cancel;
 
 export function filing(item:Entry,received:number):Filing {
   const [kind,key,version,...cells]=item.cells;
@@ -52,9 +60,14 @@ export function filing(item:Entry,received:number):Filing {
     return {...base,kind:"hold",film:id(film,"film"),edition:id(edition,"edition"),district:id(district,"district"),
       use:use(purpose),...interval(begin,end),note:words(note,"reason")};
   }
+  if (kind==="DUTY"&&cells.length===6) {
+    const [person,post,district,begin,end,note]=cells;
+    return {...base,kind:"duty",person:id(person,"person"),post:id(post,"duty post"),
+      district:id(district,"district"),...interval(begin,end),note:words(note,"note")};
+  }
   if (kind==="CANCEL"&&cells.length===2) {
     const [target,reason]=cells;
-    if (target!=="grant"&&target!=="hold") throw new Error("unrecognized cancellation target");
+    if (target!=="grant"&&target!=="hold"&&target!=="duty") throw new Error("unrecognized cancellation target");
     return {...base,kind:"cancel",target,reason:words(reason,"reason")};
   }
   throw new Error("unrecognized filing shape");
@@ -64,6 +77,7 @@ export function reference(row:Filing) {
   return [row.origin.partner,row.kind==="cancel"?row.target:row.kind,row.key].join("/");
 }
 
-export function scope(row:Grant|Hold) {
-  return [row.film,row.edition,row.district,row.use].join("/");
+export function scope(row:Grant|Hold|Duty) {
+  return row.kind==="duty" ? [row.person,row.post,row.district].join("/")
+    : [row.film,row.edition,row.district,row.use].join("/");
 }

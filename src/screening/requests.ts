@@ -18,6 +18,7 @@ export interface Request {
   priority: number;
   window: Interval;
   choices: Option[];
+  assist?: string;
 }
 
 export interface Booking extends Interval {
@@ -40,13 +41,15 @@ function readChoice(value: unknown): Option {
   };
 }
 
-function readRequest(value: unknown): Request {
+function readRequest(value: unknown, policy: Policy): Request {
   const source = obj(value, "screening request");
   fields(source, ["id", "film", "edition", "track", "use", "seats", "received", "priority",
-    "earliest", "latest", "choices"], "screening request");
+    "earliest", "latest", "choices", "assist"], "screening request");
   const choices = list(source.choices, "choices", 1, 30, readChoice);
   distinct(choices.map(choice => choice.id), "choice id within request");
   distinct(choices.map(choice => choice.room + "/" + choice.start), "room and start within request");
+  const assist = source.assist === undefined ? undefined : id(source.assist, "assist post");
+  if (assist && !policy.duty.posts.includes(assist)) throw new Error("assist post is unregistered");
   return {
     id: id(source.id, "request id"),
     film: id(source.film, "film"),
@@ -58,6 +61,7 @@ function readRequest(value: unknown): Request {
     priority: integer(source.priority, "priority", 1, 5),
     window: interval(source.earliest, source.latest),
     choices,
+    ...(assist ? { assist } : {}),
   };
 }
 
@@ -77,7 +81,7 @@ export function readProgramme(value: unknown, policy: Policy): Programme {
   const source = obj(value, "programme");
   fields(source, ["requests", "bookings"], "programme");
   const rooms = new Set(policy.rooms.map(room => room.id));
-  const requests = list(source.requests, "requests", 0, 2500, readRequest);
+  const requests = list(source.requests, "requests", 0, 2500, item => readRequest(item, policy));
   const bookings = list(source.bookings, "bookings", 0, 5000, value => readBooking(value, rooms));
   distinct(requests.map(request => request.id), "request");
   distinct(bookings.map(booking => booking.id), "booking");

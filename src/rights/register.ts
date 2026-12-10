@@ -1,7 +1,7 @@
 import type { Delivery, Origin, Source } from "../exchange/delivery.js";
 import { distinct,order } from "./check.js";
 import { findEdition,type Policy } from "./catalogue.js";
-import { filing,reference,scope,type Filing,type Grant,type Hold } from "./filings.js";
+import { filing,reference,scope,type Duty,type Filing,type Grant,type Hold } from "./filings.js";
 
 interface Reported {
   file:string; partner:string|null; delivery:string|null; received:number|null;
@@ -59,12 +59,16 @@ function qualified(policy:Policy,deliveries:Delivery[]) {
   const decisions:Disposition[]=[];
   const rows:Filing[]=[];
   const areas=new Set(policy.rooms.map(room=>room.district));
+  const posts=new Set(policy.duty.posts);
   for (const delivery of deliveries) for (const row of delivery.entries) {
     const minute=delivery.header!.received;
     let value:Filing|null=null;
     try {
       value=filing(row,minute);
-      if (value.kind!=="cancel") {
+      if (value.kind==="duty") {
+        if (!posts.has(value.post)) throw new Error("duty post is unregistered");
+        if (!areas.has(value.district)) throw new Error("district is unregistered");
+      } else if (value.kind!=="cancel") {
         const material=findEdition(policy,value.film,value.edition);
         if (!material || !material.film.holders.includes(value.origin.partner)) {
           throw new Error("partner cannot file for this edition");
@@ -85,7 +89,7 @@ function qualified(policy:Policy,deliveries:Delivery[]) {
 
 interface Position {
   last:Filing;
-  live:Grant|Hold|null;
+  live:Grant|Hold|Duty|null;
   originalScope:string;
 }
 
@@ -123,7 +127,7 @@ export function replay(policy:Policy,files:Source[],cutoff:number) {
     else {
       outcome=row.kind==="cancel"?"cancelled":before?"revised":"applied";
       state.set(ref,{last:row,live:row.kind==="cancel"?null:row,
-        originalScope:before?.originalScope??scope(row as Grant|Hold)});
+        originalScope:before?.originalScope??scope(row as Grant|Hold|Duty)});
     }
     decisions.push({...detail,outcome});
   }
@@ -131,7 +135,8 @@ export function replay(policy:Policy,files:Source[],cutoff:number) {
   const current=[...state.values()].flatMap(row=>row.live?[row.live]:[]);
   return {sources:received.all,loose:received.loose,decisions,
     grants:current.filter((row):row is Grant=>row.kind==="grant"),
-    holds:current.filter((row):row is Hold=>row.kind==="hold")};
+    holds:current.filter((row):row is Hold=>row.kind==="hold"),
+    duties:current.filter((row):row is Duty=>row.kind==="duty")};
 }
 
 export type Registry=ReturnType<typeof replay>;

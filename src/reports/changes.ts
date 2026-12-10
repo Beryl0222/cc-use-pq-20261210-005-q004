@@ -8,12 +8,19 @@ function location(value: Decision | undefined) {
   return chosen ? { room: chosen.room, begin: chosen.begin, end: chosen.end } : null;
 }
 
+function selectedStaff(value: Decision | undefined) {
+  if (!value) return null;
+  const chosen = value.attempts.find(row => row.choice === value.selected);
+  return chosen?.staff?.selected?.reference ?? null;
+}
+
 function disambig(before: Decision, after: Decision) {
   if (before.outcome !== after.outcome) return "outcome";
   if (before.film !== after.film || before.edition !== after.edition || before.track !== after.track) {
     return "material";
   }
   if (fingerprint(location(before)) !== fingerprint(location(after))) return "slot";
+  if (fingerprint(selectedStaff(before)) !== fingerprint(selectedStaff(after))) return "staff";
   return "evidence";
 }
 
@@ -45,6 +52,15 @@ export async function compare(beforePath: string, afterPath: string) {
     const newCount = newUsed.get(reference) ?? 0;
     if (oldCount !== newCount) licenceUsage.push({ reference, before: oldCount, after: newCount });
   }
+  const oldStaff = new Map(before.report.staffUsage.map(row => [row.person, row.count]));
+  const newStaff = new Map(after.report.staffUsage.map(row => [row.person, row.count]));
+  const people = new Set([...oldStaff.keys(), ...newStaff.keys()]);
+  const staffUsage = [];
+  for (const person of [...people].sort(order)) {
+    const oldCount = oldStaff.get(person) ?? 0;
+    const newCount = newStaff.get(person) ?? 0;
+    if (oldCount !== newCount) staffUsage.push({ person, before: oldCount, after: newCount });
+  }
   return {
     from: { checksum: before.checksum, cutoff: before.report.cutoff },
     to: { checksum: after.checksum, cutoff: after.report.cutoff },
@@ -52,6 +68,7 @@ export async function compare(beforePath: string, afterPath: string) {
     programmeChanged: before.report.inputs.programme !== after.report.inputs.programme,
     screenings,
     licenceUsage,
+    staffUsage,
     intake: intakeChanges(before.report, after.report),
   };
 }
