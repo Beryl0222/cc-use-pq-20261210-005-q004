@@ -17,11 +17,26 @@ export interface Film {
   holders:string[];
   editions:Edition[];
 }
+export interface StaffPost {
+  id:string;
+  track:string;
+  handover:number;
+}
+export interface StaffTravel {
+  from:string;
+  to:string;
+  minutes:number;
+}
+export interface Staffing {
+  posts:StaffPost[];
+  travel:StaffTravel[];
+}
 export interface Policy {
   festival:string;
   partners:string[];
   rooms:Room[];
   films:Film[];
+  staffing:Staffing|null;
 }
 export interface Interval { begin:number; end:number }
 
@@ -58,7 +73,7 @@ function room(value:unknown):Room {
 
 export function readPolicy(value:unknown):Policy {
   const source=obj(value,"policy");
-  fields(source,["festival","partners","rooms","films"],"policy");
+  fields(source,["festival","partners","rooms","films","staffing"],"policy");
   const partners=keys(source.partners,"partner",1,120);
   const known=new Set(partners);
   const rooms=list(source.rooms,"rooms",1,50,room);
@@ -66,7 +81,33 @@ export function readPolicy(value:unknown):Policy {
   distinct(rooms.map(row=>row.id),"room");
   distinct(films.map(row=>row.id),"film");
   return {festival:id(source.festival,"festival"),partners,rooms:rooms.sort((a,b)=>order(a.id,b.id)),
-    films:films.sort((a,b)=>order(a.id,b.id))};
+    films:films.sort((a,b)=>order(a.id,b.id)),staffing:readStaffing(source.staffing,
+      new Set(rooms.map(row=>row.district)))};
+}
+
+function readStaffing(value:unknown,districts:Set<string>):Staffing|null {
+  if (value===undefined) return null;
+  const source=obj(value,"staffing");
+  fields(source,["posts","travel"],"staffing");
+  const posts=list(source.posts,"staffing posts",1,24,item=>{
+    const row=obj(item,"staffing post");
+    fields(row,["id","track","handover"],"staffing post");
+    return {id:id(row.id,"staffing post"),track:id(row.track,"staffing track"),
+      handover:integer(row.handover,"handover minutes",0,10000)};
+  });
+  distinct(posts.map(post=>post.id),"staffing post");
+  distinct(posts.map(post=>post.track),"track served by a staffing post");
+  const travel=list(source.travel,"staffing travel",0,200,item=>{
+    const row=obj(item,"staffing travel");
+    fields(row,["from","to","minutes"],"staffing travel");
+    const from=id(row.from,"travel district");
+    const to=id(row.to,"travel district");
+    if (from===to) throw new Error("travel within a district is zero minutes");
+    if (!districts.has(from)||!districts.has(to)) throw new Error("travel district is unregistered");
+    return {from,to,minutes:integer(row.minutes,"travel minutes",1,10000)};
+  });
+  distinct(travel.map(leg=>[leg.from,leg.to].sort(order).join("/")),"travel leg");
+  return {posts,travel};
 }
 
 export function interval(begin:unknown,end:unknown):Interval {

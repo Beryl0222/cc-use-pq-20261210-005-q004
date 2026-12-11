@@ -53,8 +53,14 @@ function affectedScreenings(report: Report, partner: string, delivery: string) {
         .map(item => item.reference));
       const selected = screening.selected !== attempt.choice ? [] : (attempt.holders ?? [])
         .flatMap(row => row.selected && matches(row.selected.origin) ? [row.selected.reference] : []);
-      if (holds.length || reviewed.length || selected.length) {
-        usages.push({ choice: attempt.choice, state: attempt.code, holds, reviewed, selected });
+      const staffReviewed = (attempt.staff?.candidates ?? []).flatMap(row =>
+        row.duties.filter(item => matches(item.origin)).map(item => item.reference));
+      const staffSelected = screening.selected !== attempt.choice || !attempt.staff?.selected ||
+        !matches(attempt.staff.selected.origin) ? [] : [attempt.staff.selected.reference];
+      if (holds.length || reviewed.length || selected.length || staffReviewed.length || staffSelected.length) {
+        usages.push({ choice: attempt.choice, state: attempt.code, holds, reviewed, selected,
+          ...(staffReviewed.length || staffSelected.length ?
+            { staff: { reviewed: staffReviewed, selected: staffSelected } } : {}) });
       }
     }
     if (usages.length) results.push({ request: screening.id, outcome: screening.outcome, usages });

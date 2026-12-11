@@ -1,7 +1,7 @@
 import type { Delivery, Origin, Source } from "../exchange/delivery.js";
 import { distinct,order } from "./check.js";
 import { findEdition,type Policy } from "./catalogue.js";
-import { filing,reference,scope,type Filing,type Grant,type Hold } from "./filings.js";
+import { filing,reference,scope,type Duty,type Filing,type Grant,type Hold } from "./filings.js";
 
 interface Reported {
   file:string; partner:string|null; delivery:string|null; received:number|null;
@@ -59,23 +59,33 @@ function qualified(policy:Policy,deliveries:Delivery[]) {
   const decisions:Disposition[]=[];
   const rows:Filing[]=[];
   const areas=new Set(policy.rooms.map(room=>room.district));
+  const posts=new Map((policy.staffing?.posts??[]).map(post=>[post.id,post]));
   for (const delivery of deliveries) for (const row of delivery.entries) {
     const minute=delivery.header!.received;
-    let value:Filing|null=null;
+    let filed:Filing|null=null;
     try {
-      value=filing(row,minute);
-      if (value.kind!=="cancel") {
-        const material=findEdition(policy,value.film,value.edition);
-        if (!material || !material.film.holders.includes(value.origin.partner)) {
+      const current=filing(row,minute);
+      filed=current;
+      if (current.kind==="duty") {
+        if (!policy.staffing) throw new Error("festival has no staffing desk");
+        const post=posts.get(current.post);
+        if (!post) throw new Error("staffing post is unregistered");
+        if (!areas.has(current.district)) throw new Error("district is unregistered");
+        if (!policy.rooms.some(room=>room.district===current.district&&room.tracks.includes(post.track))) {
+          throw new Error("district room cannot host the staffing track");
+        }
+      } else if (current.kind!=="cancel") {
+        const material=findEdition(policy,current.film,current.edition);
+        if (!material || !material.film.holders.includes(current.origin.partner)) {
           throw new Error("partner cannot file for this edition");
         }
-        if (!areas.has(value.district)) throw new Error("district is unregistered");
-        if (value.kind==="grant"&&!material.edition.tracks.includes(value.track)) throw new Error("edition has no such track");
+        if (!areas.has(current.district)) throw new Error("district is unregistered");
+        if (current.kind==="grant"&&!material.edition.tracks.includes(current.track)) throw new Error("edition has no such track");
       }
-      rows.push(value);
+      rows.push(current);
     } catch(e) {
       if (!(e instanceof Error)) throw e;
-      decisions.push({ref:value?reference(value):null,received:minute,origin:row.origin,outcome:"refused",detail:e.message});
+      decisions.push({ref:filed?reference(filed):null,received:minute,origin:row.origin,outcome:"refused",detail:e.message});
     }
   }
   rows.sort((a,b)=>a.received-b.received||a.version-b.version||order(reference(a),reference(b))||
@@ -85,7 +95,7 @@ function qualified(policy:Policy,deliveries:Delivery[]) {
 
 interface Position {
   last:Filing;
-  live:Grant|Hold|null;
+  live:Grant|Hold|Duty|null;
   originalScope:string;
 }
 
@@ -123,7 +133,7 @@ export function replay(policy:Policy,files:Source[],cutoff:number) {
     else {
       outcome=row.kind==="cancel"?"cancelled":before?"revised":"applied";
       state.set(ref,{last:row,live:row.kind==="cancel"?null:row,
-        originalScope:before?.originalScope??scope(row as Grant|Hold)});
+        originalScope:before?.originalScope??scope(row as Grant|Hold|Duty)});
     }
     decisions.push({...detail,outcome});
   }
@@ -131,7 +141,8 @@ export function replay(policy:Policy,files:Source[],cutoff:number) {
   const current=[...state.values()].flatMap(row=>row.live?[row.live]:[]);
   return {sources:received.all,loose:received.loose,decisions,
     grants:current.filter((row):row is Grant=>row.kind==="grant"),
-    holds:current.filter((row):row is Hold=>row.kind==="hold")};
+    holds:current.filter((row):row is Hold=>row.kind==="hold"),
+    duties:current.filter((row):row is Duty=>row.kind==="duty")};
 }
 
 export type Registry=ReturnType<typeof replay>;
